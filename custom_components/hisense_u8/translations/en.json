@@ -1,0 +1,40 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to Hisense U8 TV",
+        "description": "Enter the TV's IP address. ADB must be enabled under **Settings → Device Preferences → About → Developer options → USB debugging** and ADB over network must be active on port 5555.",
+        "data": {
+          "host": "TV IP Address",
+          "adb_port": "ADB Port"
+        },
+        "data_description": {
+          "host": "Local network IP of the TV, e.g. 10.0.1.80",
+          "adb_port": "ADB TCP port (default: 5555)"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Unable to connect. Verify the IP address, ensure ADB is enabled, and that the TV is powered on."
+    },
+    "abort": {
+      "already_configured": "This TV is already configured."
+    }
+  },
+  "services": {
+    "notify": {
+      "name": "Send TV Notification",
+      "description": "Sends a notification to the Hisense U8 TV. Visual display requires the companion overlay app; without it the notification is posted to the Android notification system only.",
+      "fields": {
+        "message": {
+          "name": "Message",
+          "description": "The notification body text."
+        },
+        "title": {
+          "name": "Title",
+          "description": "The notification title (default: Home Assistant)."
+        }
+      }
+    }
+  }
+}

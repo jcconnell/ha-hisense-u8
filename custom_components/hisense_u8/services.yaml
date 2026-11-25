@@ -1,0 +1,33 @@
+notify:
+  name: Send TV Notification
+  description: Displays a notification overlay on the Hisense U8 TV via the Notifications for Android TV app, falling back to ADB if unavailable.
+  fields:
+    message:
+      name: Message
+      description: The notification body text.
+      required: true
+      selector:
+        text:
+    title:
+      name: Title
+      description: "The notification title (default: Home Assistant)."
+      required: false
+      selector:
+        text:
+    duration:
+      name: Duration
+      description: "How long to display the notification in seconds (default: 5, max: 30)."
+      required: false
+      selector:
+        number:
+          min: 1
+          max: 30
+          unit_of_measurement: s
+    position:
+      name: Position
+      description: "Screen position: 0=bottom-right, 1=bottom-left, 2=top-right, 3=top-left, 4=center."
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 4
