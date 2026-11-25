@@ -37,13 +37,13 @@ class HisenseU8ContentTypeSensor(CoordinatorEntity[HisenseU8Coordinator], Sensor
 
     Returns one of: SDR, HDR, Dolby Vision.
 
-    When the content type override is *Auto*, the value is derived from
-    ``mIsHdrLayerPresent`` reported by ``dumpsys display``.  This flag
-    becomes ``true`` when any HDR layer (HDR10, HLG, HDR10+, or Dolby
-    Vision) is composited on the display.  Distinguishing Dolby Vision
-    from other HDR formats is not possible from ADB shell without
-    privileged Ocean IPC access, so that distinction is left to the manual
-    override on the content type select entity.
+    When the content type override is *Auto*, the value comes from the TV's
+    own ``is_dolby`` / ``is_hdr`` / ``is_hdr10_plus`` flags, read with the
+    same ``get_video_all`` getItem request the TV's Settings app uses.  This
+    works for HDMI sources too.  HDR10+ is reported as ``HDR``.  If the
+    firmware does not answer that request, the coordinator falls back to
+    probing for Dolby Vision via the picture mode (non-DV is then
+    approximated as SDR/HDR from the current mode).
     """
 
     _attr_has_entity_name = True

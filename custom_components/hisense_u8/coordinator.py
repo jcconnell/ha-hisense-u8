@@ -58,6 +58,9 @@ _NFANDROIDTV_POSITIONS: dict[int, str] = {
     4: "center",
 }
 
+# Keys requested from the TV's read-only get_video_all query.
+_VIDEO_STATE_KEYS = ("pic_mode", "is_dolby", "is_hdr", "is_hdr10_plus")
+
 # How long to cache a probe result before re-probing (seconds).
 _DV_PROBE_TTL = 300  # 5 minutes
 
@@ -119,6 +122,8 @@ class HisenseU8Coordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._last_pic_mode_int: int | None = None
         # Timestamp of the last successful DV probe.
         self._last_probe_time: datetime | None = None
+        # Whether we've already warned that get_video_all is unsupported.
+        self._video_state_warned: bool = False
 
     # ------------------------------------------------------------------
     # ADB key management
@@ -213,6 +218,41 @@ class HisenseU8Coordinator(DataUpdateCoordinator[dict[str, Any]]):
     # ------------------------------------------------------------------
     # HDR / Dolby Vision detection
     # ------------------------------------------------------------------
+
+    async def async_get_video_state(self) -> dict[str, int]:
+        """Read picture mode and signal flags in one read-only getItem call.
+
+        Uses the same ``get_video_all`` request the TV's own Settings app
+        (PictureMainFragment.REQUEST_MAP) sends.  Returns e.g.
+        ``{"pic_mode": 1, "is_dolby": 1, "is_hdr": 0, "is_hdr10_plus": 0}``.
+        Raises ValueError/KeyError if the firmware does not answer it.
+        """
+        request = json.dumps(
+            {"cmd": "get_video_all", "msg": {k: ["value"] for k in _VIDEO_STATE_KEYS}},
+            separators=(",", ":"),
+        )
+        raw = await self._service_call(TRANSACTION_GET, request)
+        data = json.loads(_parse_parcel_string(raw))
+        if data.get("ack") != "get_video_all":
+            raise ValueError(f"Unexpected get_video_all reply: {data!r}")
+        msg = data["msg"]
+        state = {
+            key: int(msg[key]["value"])
+            for key in _VIDEO_STATE_KEYS
+            if isinstance(msg.get(key), dict) and "value" in msg[key]
+        }
+        if "pic_mode" not in state or "is_dolby" not in state:
+            raise KeyError(f"get_video_all reply missing keys: {msg!r}")
+        return state
+
+    @staticmethod
+    def _content_type_from_flags(state: dict[str, int]) -> str:
+        """Map the TV's signal flags to a content type label."""
+        if state.get("is_dolby"):
+            return CONTENT_TYPE_DV
+        if state.get("is_hdr") or state.get("is_hdr10_plus"):
+            return CONTENT_TYPE_HDR
+        return CONTENT_TYPE_SDR
 
     async def async_get_hdr_active(self) -> bool:
         """Return True if any HDR layer is currently active on the display."""
@@ -432,12 +472,35 @@ class HisenseU8Coordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Fetch current TV state; called automatically on the polling interval."""
         try:
             await self._async_ensure_connected()
-            pic_mode_int = await self.async_get_pic_mode()
+
+            # Preferred path: ask the TV directly (read-only, no side effects).
+            video_state: dict[str, int] | None = None
+            try:
+                video_state = await self.async_get_video_state()
+            except (ValueError, KeyError) as exc:
+                if not self._video_state_warned:
+                    _LOGGER.warning(
+                        "get_video_all query unsupported (%s); falling back to "
+                        "picture-mode probing for Dolby Vision detection", exc,
+                    )
+                    self._video_state_warned = True
+
+            if video_state is not None:
+                pic_mode_int = video_state["pic_mode"]
+            else:
+                pic_mode_int = await self.async_get_pic_mode()
             hdr_active = await self.async_get_hdr_active()
 
-            # Dolby Vision detection (only when override is Auto).
+            # Content type detection (only when override is Auto).
             if self.content_type_override == CONTENT_TYPE_AUTO:
-                await self._async_update_content_type(pic_mode_int)
+                if video_state is not None:
+                    self._detected_content_type = self._content_type_from_flags(
+                        video_state
+                    )
+                    self._last_pic_mode_int = pic_mode_int
+                else:
+                    # Legacy fallback: briefly sets Theater Day to test for DV.
+                    await self._async_update_content_type(pic_mode_int)
 
         except Exception as exc:
             self._adb = None
@@ -465,6 +528,8 @@ class HisenseU8Coordinator(DataUpdateCoordinator[dict[str, Any]]):
             "pic_mode_int": pic_mode_int,
             "pic_mode_name": mode_name,
             "hdr_active": hdr_active,
+            "is_hdr10_plus": bool(video_state and video_state.get("is_hdr10_plus")),
+            "detection_method": "tv_flags" if video_state is not None else "probe",
             "content_type_override": self.content_type_override,
             "detected_content_type": self._detected_content_type,
             "effective_content_type": effective_content_type,
